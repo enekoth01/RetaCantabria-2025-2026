@@ -6,9 +6,7 @@ include_once '../Logica/funciones.php';
 session_start();
 // Validación de usuario
 // Si no existe sesión activa del usuario, redirige a login.php
-if(!isset($_SESSION["usuario"]) || $_SESSION["usuario"]==null ){
-    header("Location: login.php");
-}
+exigirSesion('administrador');
 // Obtiene el menú correspondiente según el rol del usuario
 $menu = menuporrol($_SESSION["rol"]);
 if (isset($_POST['borrar'])){

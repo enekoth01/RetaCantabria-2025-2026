@@ -178,6 +178,28 @@ function registrarUsuario($nombre, $password, $email, $rol)
 
 /**
  * --------------------------------------------------
+ * FUNCIÓN: exigirSesion
+ * --------------------------------------------------
+ * Corta la petición si no hay sesión iniciada o si el
+ * rol no está entre los permitidos. Se llama al principio
+ * de cada página, antes de procesar ningún formulario.
+ * Sin argumentos vale cualquier rol con sesión.
+ */
+function exigirSesion(...$roles)
+{
+    if (empty($_SESSION["usuario"]) || empty($_SESSION["rol"])) {
+        header("Location: login.php");
+        exit;
+    }
+    if ($roles && !in_array($_SESSION["rol"], $roles, true)) {
+        http_response_code(403);
+        exit("No tienes permiso para acceder a esta página.");
+    }
+}
+
+
+/**
+ * --------------------------------------------------
  * FUNCIÓN: menuporrol
  * --------------------------------------------------
  * Devuelve el archivo de menú según el rol del usuario.

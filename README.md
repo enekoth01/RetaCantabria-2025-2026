@@ -146,8 +146,10 @@ Ejemplo de automatización diaria (cron):
 La aplicación incorpora medidas orientadas a garantizar la integridad y seguridad del sistema:
 
 - Autenticación de usuarios.
-- Control de permisos por roles.
-- Uso de PDO para conexiones seguras a base de datos (prevención de inyecciones SQL).
+- Control de permisos por roles, comprobado en el servidor en cada página.
+- Consultas preparadas con PDO para prevenir inyecciones SQL.
+- Contraseñas guardadas con `password_hash`.
+- Credenciales y clave de cifrado en variables de entorno, fuera del repositorio.
 - Automatización de copias de seguridad periódicas.
 - Acceso remoto mediante claves SSH en lugar de contraseñas planas.
 
@@ -186,7 +188,7 @@ La aplicación incorpora medidas orientadas a garantizar la integridad y segurid
 
 3. Configurar credenciales de conexión:
 
-   - Definir las variables de entorno `DB_HOST`, `DB_USER` y `DB_PASSWORD` en el servidor web (las lee `Logica/constantes.php`).
+   - Definir las variables de entorno `DB_HOST`, `DB_USER`, `DB_PASSWORD` y `DB_AES_KEY` (32 caracteres, cifra nombres y correos) en el servidor web (las lee `Logica/constantes.php`).
    - Para las copias de seguridad, guardar host, usuario y contraseña en `~/.my.cnf` con permisos 600.
 
 4. Configurar el servidor web:

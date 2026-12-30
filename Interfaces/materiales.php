@@ -9,10 +9,7 @@ session_start();
 
 // Validación de usuario
 // Si no hay sesión activa, redirige al login
-if(!isset($_SESSION["usuario"]) || $_SESSION["usuario"]==null ){
-    header("Location: login.php");
-
-}
+exigirSesion();
 
 // Variables principales
 // Clase actual pasada por GET
@@ -31,6 +28,7 @@ $agregar = isset($_GET['agregar']) || isset($_POST['agregar']);
 // Procesamiento del formulario de agregar material
   if (isset($_POST['guardar_material']))
 {
+    exigirSesion('maestro');
     $clase = $_POST['clase'];
     $nombre  =  $_POST['nombre'];             // Nombre del material
     $descripcion     = $_POST['descripcion']; // Descripción del material

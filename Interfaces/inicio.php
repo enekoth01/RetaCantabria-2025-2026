@@ -8,9 +8,7 @@ session_start();
 
 // Validación de usuario
 // Si no hay sesión activa, redirige al login
-if(!isset($_SESSION["usuario"]) || $_SESSION["usuario"]==null ){
-    header("Location: login.php");
-}
+exigirSesion();
 
 // Obtiene el menú dinámico según el rol del usuario
 $menu = menuporrol($_SESSION["rol"]);

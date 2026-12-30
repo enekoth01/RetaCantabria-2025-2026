@@ -6,14 +6,13 @@ session_start();
 
 // Validación de usuario
 // Si no hay sesión activa, redirige al login
-if(!isset($_SESSION["usuario"]) || $_SESSION["usuario"]==null ){
-    header("Location: login.php");
-
-}
+exigirSesion('alumno', 'maestro', 'administrador');
 
 // Variables de alumno y clase
 // Se toman de GET si existen, o de la sesión si ya fueron definidas
 $alumno = $_GET['alumno'] ?? null;
+// Un alumno solo puede ver sus propias notas
+if ($_SESSION['rol'] === 'alumno') $alumno = $_SESSION['usuario'];
 $clase  = $_GET['clase'] ?? $_SESSION['clase'] ?? null;
 
 // Si hay alumno y clase, se guardan en sesión
@@ -30,6 +29,7 @@ $agregar = isset($_GET['agregar']);
 
 // Procesamiento del formulario para agregar tarea
   if (isset($_POST['agregar_tarea'])){
+    exigirSesion('maestro');
 
     $clase  =  $_POST['clase'];
     $alumno     = $_POST['alumno'];

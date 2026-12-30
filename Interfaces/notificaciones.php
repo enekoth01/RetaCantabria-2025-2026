@@ -6,9 +6,7 @@ session_start();
 
 // Validación de sesión
 // Si el usuario no está autenticado, se redirige al login
-if(!isset($_SESSION["usuario"]) || $_SESSION["usuario"]==null ){
-    header("Location: login.php");
-}
+exigirSesion();
 
 // Menú dinámico según rol
 $menu = menuporrol($_SESSION["rol"]);
@@ -16,6 +14,7 @@ $menu = menuporrol($_SESSION["rol"]);
 // Creación de notificaciones (solo administradores)
 // Se ejecuta cuando se envía el formulario "Crear Notificación"
 if (isset($_POST['crear']) && isset($_POST['usuario']) && isset($_POST['mensaje'])) {
+    exigirSesion('administrador');
     $usuario = $_POST['usuario'];
     $mensaje = $_POST['mensaje'];
 

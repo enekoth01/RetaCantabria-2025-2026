@@ -6,9 +6,7 @@ session_start();
 
 // Validación de usuario
 // Redirige al login si no hay sesión activa
-if(!isset($_SESSION["usuario"]) || $_SESSION["usuario"]==null ){
-    header("Location: login.php");
-}
+exigirSesion('alumno', 'maestro', 'administrador');
 
 // Variables principales
 $menu = menuporrol($_SESSION["rol"]); // Menú dinámico según rol
@@ -21,7 +19,8 @@ $editar = isset($_GET['editar']) || isset($_POST['editar']);
 // Procesamiento del formulario de edición
 if (isset($_POST['guardar']))
 {
-    $id_usuario = $_POST['id_usuario'];
+    // El ID sale de la sesión, no del formulario: nadie puede editar otra cuenta
+    $id_usuario = datosperfil($usuario)[0]->id_usuario;
     $nombre  =  $_POST['nombre'];
     $email     = $_POST['email'];
     $password     = $_POST['password'];

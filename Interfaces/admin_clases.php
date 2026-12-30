@@ -7,10 +7,7 @@ session_start();
 
 // Verifica si el usuario NO está autenticado
 // Si no existe la sesión o es nula, redirige al login
-if(!isset($_SESSION["usuario"]) || $_SESSION["usuario"]==null ){
-    header("Location: login.php");
-
-}
+exigirSesion('administrador');
 
 // Obtiene el menú correspondiente según el rol del usuario
 $menu = menuporrol($_SESSION["rol"]);

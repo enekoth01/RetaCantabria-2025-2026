@@ -10,7 +10,8 @@ if (isset($_POST['registrar']))
     $email     = $_POST['email'];
     $password     = $_POST['password'];
     $password2 = $_POST['password2'];
-    $rol = $_POST['rol'];
+    // El registro público solo permite estos roles; el resto los crea un administrador
+    $rol = in_array($_POST['rol'], ['alumno', 'visitante'], true) ? $_POST['rol'] : 'alumno';
     
     // Validación de contraseñas
     if($password==$password2)
