@@ -186,8 +186,8 @@ La aplicación incorpora medidas orientadas a garantizar la integridad y segurid
 
 3. Configurar credenciales de conexión:
 
-   - Editar el archivo de configuración correspondiente (por ejemplo, `config.php` o similar).
-   - Ajustar host, nombre de base de datos, usuario y contraseña.
+   - Definir las variables de entorno `DB_HOST`, `DB_USER` y `DB_PASSWORD` en el servidor web (las lee `Logica/constantes.php`).
+   - Para las copias de seguridad, guardar host, usuario y contraseña en `~/.my.cnf` con permisos 600.
 
 4. Configurar el servidor web:
 

@@ -5,6 +5,12 @@ Description: >
 
 Parameters:
 
+  DBPassword:
+    Type: String
+    NoEcho: true
+    MinLength: 8
+    Description: Contrasena del administrador de MySQL (se pide al crear el stack)
+
   AmiId:
     Type: AWS::EC2::Image::Id
     Description: AMI personalizada creada desde ubuntuBastion
@@ -179,7 +185,7 @@ Resources:
       Engine: mysql
       EngineVersion: '8.0'
       MasterUsername: adminuser
-      MasterUserPassword: adminpassword123
+      MasterUserPassword: !Ref DBPassword
       VPCSecurityGroups:
         - !Ref AuroraSecurityGroup
       DBSubnetGroupName: !Ref AuroraSubnetGroup
