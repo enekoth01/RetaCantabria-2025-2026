@@ -291,7 +291,7 @@ Resources:
           sudo chmod +x /var/scripts/*
           sudo chmod 700 /var/scripts/backupsBaseDatos.sh
           sudo useradd -m -s /bin/bash backup
-          sudo echo "backup:backup" | chpasswd
+          # Sin contraseña: la cuenta solo ejecuta la copia programada con cron
           sudo chown backup:backup /var/scripts/backupsBaseDatos.sh
           sudo bash -c '(crontab -u backup -l 2>/dev/null; echo "0 2 * * * /bin/bash /var/scripts/backupsBaseDatos.sh") | crontab -u backup -'
           

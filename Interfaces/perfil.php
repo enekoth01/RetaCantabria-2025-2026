@@ -27,11 +27,6 @@ if (isset($_POST['guardar']))
     $password     = $_POST['password'];
     $password2 = $_POST['password2'];
 
-        echo "id_usuario: " . $id_usuario . "<br>";
-    echo "nombre: " . $nombre . "<br>";
-    echo "email: " . $email . "<br>";
-    echo "password: " . $password . "<br>";
-    echo "password2: " . $password2 . "<br>";
     // Verifica que las contraseñas coincidan
     if($password==$password2)
     {

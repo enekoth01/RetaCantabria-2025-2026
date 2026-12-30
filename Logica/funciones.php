@@ -5,6 +5,20 @@ require_once "constantes.php";
 
 /**
  * --------------------------------------------------
+ * FUNCIÓN: ejecutar
+ * --------------------------------------------------
+ * Ejecuta una consulta preparada. Los datos viajan
+ * separados del SQL, lo que evita inyecciones SQL.
+ */
+function ejecutar($conexion, $sql, $parametros = [])
+{
+    $stmt = $conexion->prepare($sql);
+    $stmt->execute($parametros);
+    return $stmt;
+}
+
+/**
+ * --------------------------------------------------
  * FUNCIÓN: getConexion
  * --------------------------------------------------
  * Crea y devuelve una conexión PDO a la base de datos
@@ -25,7 +39,16 @@ function getConexion()
         $conexion = new PDO("mysql:host=" . HOST . ";dbname=$basedatos;charset=utf8", USERNAME, PASSWORD);
         // Configura PDO para lanzar excepciones en errores
         $conexion->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+        // Usa sentencias preparadas reales de MySQL, no emuladas por PDO
+        $conexion->setAttribute(PDO::ATTR_EMULATE_PREPARES, false);
         $conexion->exec("SET block_encryption_mode = 'aes-256-ecb'");
+
+        // La clave AES llega del entorno y queda en una variable de esta conexión.
+        // Las consultas la usan como @clave_aes, sin escribirla en el código.
+        if (AES_KEY === "") {
+            throw new RuntimeException("Falta la variable de entorno DB_AES_KEY");
+        }
+        ejecutar($conexion, "SET @clave_aes = ?", [AES_KEY]);
         
         return $conexion;
     } catch (PDOException $e) {
@@ -72,7 +95,7 @@ function getConexion_sinBD()
  * --------------------------------------------------
  * Verifica si un usuario existe con:
  * - nombre o email (cifrados con AES)
- * - contraseña (hash SHA-256)
+ * - contraseña (hash de password_hash)
  * - rol específico
  * Devuelve true si existe coincidencia.
  */
@@ -84,29 +107,25 @@ function usuarioCorrecto($usuario, $password, $rol)
     // Solo procesa si la petición es POST
     if ($_SERVER["REQUEST_METHOD"] == "POST") {
    
-    // Clave AES usada para cifrar/descifrar nombre y email
-    $claveAES = "ClaveReto2025ClaveReto2025Clave!!";
 
-    // Hash de la contraseña ingresada
-    $passwordHash = hash('sha256', $password);
-
-    // Busca un usuario cuyo nombre o email descifrado coincida con lo que ingresó, 
-    // cuya contraseña coincida con el hash y que tenga el rol correcto.
-    //  Si existe → acceso permitido, si no → denegado.
-    $sql = "SELECT nombre, rol
+    // Busca los usuarios con ese nombre o email y ese rol
+    $sql = "SELECT contrasena
         FROM usuarios
         WHERE (
-            CAST(AES_DECRYPT(nombre, '$claveAES') AS CHAR) = '$usuario'
-            OR CAST(AES_DECRYPT(email, '$claveAES') AS CHAR) = '$usuario'
+            CAST(AES_DECRYPT(nombre, @clave_aes) AS CHAR) = ?
+            OR CAST(AES_DECRYPT(email, @clave_aes) AS CHAR) = ?
         )
-        AND contrasena = '$passwordHash'
-        AND rol = '$rol'";
+        AND rol = ?";
 
-    $stmt = $conexion->query($sql);
+    $stmt = ejecutar($conexion, $sql, [$usuario, $usuario, $rol]);
 
-    // Devuelve true si existe al menos un resultado
-    return ($stmt->rowCount() > 0);
+    // Compara la contraseña con el hash guardado
+    foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $hash) {
+        if (password_verify($password, $hash)) return true;
+    }
+    return false;
 }
+return false;
 }
 
 
@@ -116,7 +135,7 @@ function usuarioCorrecto($usuario, $password, $rol)
  * --------------------------------------------------
  * Inserta un nuevo usuario en la tabla usuarios:
  * - nombre y email cifrados con AES
- * - contraseña con SHA-256
+ * - contraseña con password_hash
  * - rol asignado
  */
 function registrarUsuario($nombre, $password, $email, $rol)
@@ -128,24 +147,24 @@ function registrarUsuario($nombre, $password, $email, $rol)
     // Si la conexión falla, devuelve false
     if (!$conexion) return false;
 
-    // Clave secreta usada para cifrar nombre y email
-    $claveAES = "ClaveReto2025ClaveReto2025Clave!!";
 
     // Solo ejecuta la inserción si la petición HTTP es POST
     if ($_SERVER["REQUEST_METHOD"] == "POST") {
 
+        $hash = password_hash($password, PASSWORD_DEFAULT);
+
         // Construye la consulta SQL para insertar un nuevo usuario
         $sql = " INSERT INTO usuarios (nombre, email, rol, contrasena)
             VALUES (
-                AES_ENCRYPT('$nombre', '$claveAES'),    -- Cifra el nombre con AES
-                AES_ENCRYPT('$email', '$claveAES'),     -- Cifra el email con AES
-                '$rol',                                 -- Asigna el rol
-                SHA2('$password', 256)                  -- Hashea la contraseña con SHA-256 
+                AES_ENCRYPT(?, @clave_aes),    -- Cifra el nombre con AES
+                AES_ENCRYPT(?, @clave_aes),     -- Cifra el email con AES
+                ?,                                 -- Asigna el rol
+                ?                                 -- Hash generado con password_hash
             )
         ";
         
         // Ejecuta la consulta
-        if ($conexion->query($sql)) {
+        if (ejecutar($conexion, $sql, [$nombre, $email, $rol, $hash])) {
             echo "Usuario registrado correctamente";
             // Devuelve el nombre del usuario registrado
             return $nombre;
@@ -185,21 +204,20 @@ function datosmisclases($usuario){
     $conexion = getConexion();
     if (!$conexion) return false;
 
-    $claveAES = "ClaveReto2025ClaveReto2025Clave!!";
 
     $sql = "SELECT DISTINCT
                 c.nombre AS clase,
                 g.nombre AS grupo,
-                IFNULL(CAST(AES_DECRYPT(p.nombre, '$claveAES') AS CHAR), 'Usuario eliminado') AS profesor,
+                IFNULL(CAST(AES_DECRYPT(p.nombre, @clave_aes) AS CHAR), 'Usuario eliminado') AS profesor,
                 c.horario
             FROM usuarios u
             LEFT JOIN grupo_usuarios gu ON gu.usuario_id = u.id_usuario
             LEFT JOIN grupos g ON g.id_grupo = gu.grupo_id
             LEFT JOIN clases c ON c.id_clase = g.clase_id
             LEFT JOIN usuarios p ON p.id_usuario = c.usuario_profesor
-            WHERE CAST(AES_DECRYPT(u.nombre, '$claveAES') AS CHAR) = '$usuario'";
+            WHERE CAST(AES_DECRYPT(u.nombre, @clave_aes) AS CHAR) = ?";
 
-    $stmt = $conexion->query($sql);
+    $stmt = ejecutar($conexion, $sql, [$usuario]);
 
     return $stmt->fetchAll(PDO::FETCH_OBJ);
 }
@@ -215,7 +233,6 @@ function datosmisclases_prof($usuario){
     $conexion = getConexion();
     if (!$conexion) return false;
 
-    $claveAES = "ClaveReto2025ClaveReto2025Clave!!";
 
     $sql = "SELECT 
                 c.id_clase, 
@@ -223,9 +240,9 @@ function datosmisclases_prof($usuario){
                 c.horario
             FROM usuarios u
             LEFT JOIN clases c ON c.usuario_profesor = u.id_usuario
-            WHERE CAST(AES_DECRYPT(u.nombre, '$claveAES') AS CHAR) = '$usuario'";
+            WHERE CAST(AES_DECRYPT(u.nombre, @clave_aes) AS CHAR) = ?";
 
-    $stmt = $conexion->query($sql);
+    $stmt = ejecutar($conexion, $sql, [$usuario]);
 
     return $stmt->fetchAll(PDO::FETCH_OBJ);
 }
@@ -240,20 +257,19 @@ function datostareas($usuario, $clase){
     $conexion = getConexion();
     if (!$conexion) return false;
 
-    $claveAES = "ClaveReto2025ClaveReto2025Clave!!";
 
     $sql = "SELECT 
                 t.tarea AS titulo,
                 t.fecha_entrega,
                 t.nota,
-                IFNULL(CAST(AES_DECRYPT(u.nombre, '$claveAES') AS CHAR), 'Usuario eliminado') AS alumno
+                IFNULL(CAST(AES_DECRYPT(u.nombre, @clave_aes) AS CHAR), 'Usuario eliminado') AS alumno
             FROM tarea t
             LEFT JOIN usuarios u ON u.id_usuario = t.usuario_id
             LEFT JOIN clases c ON c.id_clase = t.clase_id
-            WHERE CAST(AES_DECRYPT(u.nombre, '$claveAES') AS CHAR) = '$usuario'
-              AND c.nombre = '$clase'";
+            WHERE CAST(AES_DECRYPT(u.nombre, @clave_aes) AS CHAR) = ?
+              AND c.nombre = ?";
 
-    $stmt = $conexion->query($sql);
+    $stmt = ejecutar($conexion, $sql, [$usuario, $clase]);
 
     return $stmt->fetchAll(PDO::FETCH_OBJ);
 }
@@ -262,18 +278,17 @@ function datostareasprof($clase){
     $conexion = getConexion();
     if (!$conexion) return false;
 
-    $claveAES = "ClaveReto2025ClaveReto2025Clave!!";
 
     $sql = "SELECT 
                 t.tarea AS titulo,
                 t.fecha_entrega,
-                CAST(AES_DECRYPT(u.nombre, '$claveAES') AS CHAR) AS alumno
+                CAST(AES_DECRYPT(u.nombre, @clave_aes) AS CHAR) AS alumno
             FROM tarea t
             LEFT JOIN usuarios u ON u.id_usuario = t.usuario_id
             LEFT JOIN clases c ON c.id_clase = t.clase_id
-            WHERE c.nombre = '$clase'";
+            WHERE c.nombre = ?";
 
-    $stmt = $conexion->query($sql);
+    $stmt = ejecutar($conexion, $sql, [$clase]);
 
     return $stmt->fetchAll(PDO::FETCH_OBJ);
 }
@@ -287,22 +302,20 @@ function datostareasprof($clase){
 function datosperfil($usuario){
     $conexion = getConexion();
     if (!$conexion) return false;
-    $claveAES = "ClaveReto2025ClaveReto2025Clave!!";
 
     $sql = "
         SELECT 
             id_usuario AS id_usuario, 
-            CAST(AES_DECRYPT(nombre, '$claveAES') AS CHAR) AS nombre,
-            CAST(AES_DECRYPT(email, '$claveAES') AS CHAR) AS email,
-            CAST(AES_DECRYPT(contrasena, '$claveAES') AS CHAR) AS contrasena,
+            CAST(AES_DECRYPT(nombre, @clave_aes) AS CHAR) AS nombre,
+            CAST(AES_DECRYPT(email, @clave_aes) AS CHAR) AS email,
             fecha_registro
         FROM usuarios
         WHERE 
-            CAST(AES_DECRYPT(nombre, '$claveAES') AS CHAR) = '$usuario'
-            OR CAST(AES_DECRYPT(email, '$claveAES') AS CHAR) = '$usuario'
+            CAST(AES_DECRYPT(nombre, @clave_aes) AS CHAR) = ?
+            OR CAST(AES_DECRYPT(email, @clave_aes) AS CHAR) = ?
     ";
 
-    $stmt = $conexion->query($sql);
+    $stmt = ejecutar($conexion, $sql, [$usuario, $usuario]);
     return $stmt->fetchAll(PDO::FETCH_OBJ);
 }
 
@@ -314,7 +327,7 @@ function datosperfil($usuario){
  * --------------------------------------------------
  * Modifica los datos de un usuario existente.
  * - Cifra nombre y email con AES
- * - Hashea la contraseña con SHA-256
+ * - Hashea la contraseña con password_hash
  * - Usa el ID del usuario (clave primaria)
  */
 function modificarUsuario($id_usuario, $nombre, $email, $password)
@@ -322,17 +335,18 @@ function modificarUsuario($id_usuario, $nombre, $email, $password)
     $conexion = getConexion();
     if (!$conexion) return false;
 
-    $claveAES = "ClaveReto2025ClaveReto2025Clave!!";
 
     if ($_SERVER["REQUEST_METHOD"] == "POST") {
 
-        $sql = "UPDATE usuarios SET 
-                    nombre = AES_ENCRYPT('$nombre', '$claveAES'),
-                    email = AES_ENCRYPT('$email', '$claveAES'),
-                    contrasena = SHA2('$password', 256)
-                WHERE id_usuario = $id_usuario";
+        $hash = password_hash($password, PASSWORD_DEFAULT);
 
-        if ($conexion->query($sql)) {
+        $sql = "UPDATE usuarios SET 
+                    nombre = AES_ENCRYPT(?, @clave_aes),
+                    email = AES_ENCRYPT(?, @clave_aes),
+                    contrasena = ?
+                WHERE id_usuario = ?";
+
+        if (ejecutar($conexion, $sql, [$nombre, $email, $hash, $id_usuario])) {
             echo "Usuario editado correctamente";
             return true;
         }
@@ -353,10 +367,10 @@ function borrarusuario($id_usuario){
     
     // Construye la consulta SQL para eliminar el usuario
     // Se filtra por el ID del usuario
-        $sql = "DELETE FROM usuarios WHERE id_usuario = $id_usuario";
+        $sql = "DELETE FROM usuarios WHERE id_usuario = ?";
 
         // Ejecuta la consulta DELETE
-        if ($conexion->query($sql)) {
+        if (ejecutar($conexion, $sql, [$id_usuario])) {
 
             // Mensaje de éxito si el borrado fue correcto
             echo "Usuario borrado correctamente";
@@ -394,10 +408,10 @@ function datosmateriales($clase){
             FROM materiales
             JOIN clase_materiales ON clase_materiales.material_id = materiales.id_material
             JOIN clases ON clases.id_clase = clase_materiales.clase_id
-            WHERE clases.nombre = '$clase'";
+            WHERE clases.nombre = ?";
 
     // Ejecuta la consulta
-    $stmt = $conexion->query($sql);
+    $stmt = ejecutar($conexion, $sql, [$clase]);
 
     // Devuelve todos los resultados como objetos
     return $stmt->fetchAll(PDO::FETCH_OBJ);
@@ -421,20 +435,20 @@ function agregarMaterial($clase, $nombre, $descripcion, $cantidad)
 
         // Inserta el material en la tabla materiales
         $sql = "INSERT INTO materiales (nombre, descripcion) 
-                   VALUES ('$nombre', '$descripcion')";
+                   VALUES (?, ?)";
 
-        if ($conexion->query($sql)) {
+        if (ejecutar($conexion, $sql, [$nombre, $descripcion])) {
 
             // Obtiene el ID del material recién insertado
             $material_id = $conexion->lastInsertId();
 
             // Asocia el material a la clase indicada
             $sqlclasematerial = "INSERT INTO clase_materiales (clase_id, material_id, cantidad) 
-                                 VALUES ((SELECT id_clase FROM clases WHERE nombre = '$clase'),
-                                          $material_id, 
-                                          $cantidad)";
+                                 VALUES ((SELECT id_clase FROM clases WHERE nombre = ?),
+                                          ?, 
+                                          ?)";
 
-            if ($conexion->query($sqlclasematerial)) {
+            if (ejecutar($conexion, $sqlclasematerial, [$clase, $material_id, $cantidad])) {
                 echo "Material agregado correctamente";
                 return true;
             } else {
@@ -459,13 +473,12 @@ function datosgrupo($usuario, $clase){
     $conexion = getConexion();
     if (!$conexion) return false;
 
-    $claveAES = "ClaveReto2025ClaveReto2025Clave!!";
 
     $sql = "SELECT DISTINCT
                 c.nombre AS clase,
                 g.id_grupo,
                 g.nombre AS grupo,
-                IFNULL(CAST(AES_DECRYPT(ua.nombre, '$claveAES') AS CHAR), 'Usuario eliminado') AS alumno
+                IFNULL(CAST(AES_DECRYPT(ua.nombre, @clave_aes) AS CHAR), 'Usuario eliminado') AS alumno
             FROM clases c
             JOIN usuarios up ON up.id_usuario = c.usuario_profesor
             JOIN grupos g ON g.clase_id = c.id_clase
@@ -474,12 +487,12 @@ function datosgrupo($usuario, $clase){
             WHERE c.usuario_profesor IN (
                 SELECT id_usuario 
                 FROM usuarios 
-                WHERE CAST(AES_DECRYPT(nombre, '$claveAES') AS CHAR) = '$usuario'
+                WHERE CAST(AES_DECRYPT(nombre, @clave_aes) AS CHAR) = ?
             )
-            OR c.nombre = '$clase'
+            OR c.nombre = ?
             ORDER BY g.nombre";
 
-    $stmt = $conexion->query($sql);
+    $stmt = ejecutar($conexion, $sql, [$usuario, $clase]);
 
     return $stmt->fetchAll(PDO::FETCH_OBJ);
 }
@@ -496,7 +509,6 @@ function agregaralumnogrupo($nombre, $alumno){
     $conexion = getConexion();
     if (!$conexion) return false;
 
-    $claveAES = "ClaveReto2025ClaveReto2025Clave!!";
 
     if ($_SERVER["REQUEST_METHOD"] == "POST") {
 
@@ -508,12 +520,12 @@ function agregaralumnogrupo($nombre, $alumno){
                 JOIN usuarios u ON u.id_usuario = (
                     SELECT id_usuario 
                     FROM usuarios 
-                    WHERE CAST(AES_DECRYPT(nombre, '$claveAES') AS CHAR) = '$alumno'
+                    WHERE CAST(AES_DECRYPT(nombre, @clave_aes) AS CHAR) = ?
                     LIMIT 1
                 )
-                WHERE g.nombre = '$nombre'";
+                WHERE g.nombre = ?";
 
-        if ($conexion->query($sql)) {
+        if (ejecutar($conexion, $sql, [$alumno, $nombre])) {
             echo "Alumno agregado correctamente al grupo";
             return true;
         }
@@ -535,7 +547,6 @@ function getnotificaciones($usuario){
     $conexion = getConexion();
     if (!$conexion) return false;
 
-    $claveAES = "ClaveReto2025ClaveReto2025Clave!!";
 
     // Obtenemos el ID del usuario según nombre
     $sql = "SELECT 
@@ -543,17 +554,17 @@ function getnotificaciones($usuario){
                 n.fecha, 
                 n.mensaje, 
                 n.leida,
-                IFNULL(CAST(AES_DECRYPT(u.nombre, '$claveAES') AS CHAR), 'Usuario eliminado') AS usuario
+                IFNULL(CAST(AES_DECRYPT(u.nombre, @clave_aes) AS CHAR), 'Usuario eliminado') AS usuario
             FROM notificaciones n
             LEFT JOIN usuarios u ON u.id_usuario = n.usuario_id
             WHERE n.usuario_id = (
                 SELECT id_usuario
                 FROM usuarios
-                WHERE CAST(AES_DECRYPT(nombre, '$claveAES') AS CHAR) = '$usuario'
+                WHERE CAST(AES_DECRYPT(nombre, @clave_aes) AS CHAR) = ?
                 LIMIT 1
             )";
 
-    $stmt = $conexion->query($sql);
+    $stmt = ejecutar($conexion, $sql, [$usuario]);
 
     return $stmt->fetchAll(PDO::FETCH_OBJ);
 }
@@ -568,25 +579,24 @@ function getnotificacionesnol($usuario){
     $conexion = getConexion();
     if (!$conexion) return false;
 
-    $claveAES = "ClaveReto2025ClaveReto2025Clave!!";
 
     $sql = "SELECT 
                 n.id, 
                 n.fecha, 
                 n.mensaje, 
                 n.leida,
-                IFNULL(CAST(AES_DECRYPT(u.nombre, '$claveAES') AS CHAR), 'Usuario eliminado') AS usuario
+                IFNULL(CAST(AES_DECRYPT(u.nombre, @clave_aes) AS CHAR), 'Usuario eliminado') AS usuario
             FROM notificaciones n
             LEFT JOIN usuarios u ON u.id_usuario = n.usuario_id
             WHERE n.usuario_id = (
                 SELECT id_usuario
                 FROM usuarios
-                WHERE CAST(AES_DECRYPT(nombre, '$claveAES') AS CHAR) = '$usuario'
+                WHERE CAST(AES_DECRYPT(nombre, @clave_aes) AS CHAR) = ?
                 LIMIT 1
             )
             AND n.leida = 0";
 
-    $stmt = $conexion->query($sql);
+    $stmt = ejecutar($conexion, $sql, [$usuario]);
 
     return $stmt->fetchAll(PDO::FETCH_OBJ);
 }
@@ -601,9 +611,9 @@ function marcarleida($id){
     $conexion = getConexion();
     if (!$conexion) return false;
 
-    $sql = "UPDATE notificaciones SET leida = 1 WHERE id = '$id'";
+    $sql = "UPDATE notificaciones SET leida = 1 WHERE id = ?";
 
-    return $conexion->query($sql);
+    return ejecutar($conexion, $sql, [$id]);
 }
 
 /**
@@ -616,21 +626,18 @@ function crearnotificacion($nombre, $mensaje) {
     $conexion = getConexion();
     if (!$conexion) return false;
 
-    $claveAES = "ClaveReto2025ClaveReto2025Clave!!";
 
     // Inserta notificación solo si el usuario existe
     $sql = "INSERT INTO notificaciones (usuario_id, mensaje) 
             VALUES (
                 (SELECT id_usuario
                  FROM usuarios
-                 WHERE CAST(AES_DECRYPT(nombre, '$claveAES') AS CHAR) = '$nombre'
+                 WHERE CAST(AES_DECRYPT(nombre, @clave_aes) AS CHAR) = ?
                  LIMIT 1),
-                '$mensaje'
+                ?
             )";
 
-    if ($conexion->query($sql)) {
-        echo "";
-    }
+    return (bool) ejecutar($conexion, $sql, [$nombre, $mensaje]);
 }
 
 /**
@@ -644,26 +651,25 @@ function agregartarea($clase, $alumno, $nombre, $nota){
     $conexion = getConexion();
     if (!$conexion) return false;
 
-    $claveAES = "ClaveReto2025ClaveReto2025Clave!!";
 
     if ($_SERVER["REQUEST_METHOD"] == "POST") {
-        $nota = ($nota === "" ? "NULL" : $nota);
+        $nota = ($nota === "" ? null : $nota);
 
         $sql = "INSERT INTO tarea (clase_id, usuario_id, tarea, nota)
                 SELECT 
                     c.id_clase,
                     u.id_usuario,
-                    '$nombre',
-                    $nota
+                    ?,
+                    ?
                 FROM clases c
                 JOIN usuarios u ON u.id_usuario = (
                     SELECT id_usuario FROM usuarios 
-                    WHERE CAST(AES_DECRYPT(nombre, '$claveAES') AS CHAR) = '$alumno'
+                    WHERE CAST(AES_DECRYPT(nombre, @clave_aes) AS CHAR) = ?
                     LIMIT 1
                 )
-                WHERE c.nombre = '$clase'";
+                WHERE c.nombre = ?";
 
-        if ($conexion->query($sql)) return true;
+        if (ejecutar($conexion, $sql, [$nombre, $nota, $alumno, $clase])) return true;
 
         echo "Error al agregar tarea";
         return false;
@@ -688,12 +694,11 @@ function datosusuarios(){
     $conexion = getConexion();
     if (!$conexion) return false;
 
-    $claveAES = "ClaveReto2025ClaveReto2025Clave!!";
 
     $sql = "SELECT 
                 id_usuario,
-                IFNULL(CAST(AES_DECRYPT(nombre, '$claveAES') AS CHAR), 'Usuario eliminado') AS nombre,
-                IFNULL(CAST(AES_DECRYPT(email, '$claveAES') AS CHAR), 'Usuario eliminado') AS correo,
+                IFNULL(CAST(AES_DECRYPT(nombre, @clave_aes) AS CHAR), 'Usuario eliminado') AS nombre,
+                IFNULL(CAST(AES_DECRYPT(email, @clave_aes) AS CHAR), 'Usuario eliminado') AS correo,
                 rol,
                 fecha_registro 
             FROM usuarios";
@@ -718,12 +723,11 @@ function datosprofesores(){
     $conexion = getConexion();
     if (!$conexion) return false;
 
-    $claveAES = "ClaveReto2025ClaveReto2025Clave!!";
 
     $sql = "SELECT 
                 id_usuario,
-                IFNULL(CAST(AES_DECRYPT(nombre, '$claveAES') AS CHAR), 'Usuario eliminado') AS nombre,
-                IFNULL(CAST(AES_DECRYPT(email, '$claveAES') AS CHAR), 'Usuario eliminado') AS correo,
+                IFNULL(CAST(AES_DECRYPT(nombre, @clave_aes) AS CHAR), 'Usuario eliminado') AS nombre,
+                IFNULL(CAST(AES_DECRYPT(email, @clave_aes) AS CHAR), 'Usuario eliminado') AS correo,
                 rol,
                 fecha_registro 
             FROM usuarios
@@ -747,12 +751,11 @@ function datosusuariosnuevos(){
     $conexion = getConexion();
     if (!$conexion) return false;
 
-    $claveAES = "ClaveReto2025ClaveReto2025Clave!!";
 
     $sql = "SELECT 
                 id_usuario,
-                IFNULL(CAST(AES_DECRYPT(nombre, '$claveAES') AS CHAR), 'Usuario eliminado') AS nombre,
-                IFNULL(CAST(AES_DECRYPT(email, '$claveAES') AS CHAR), 'Usuario eliminado') AS correo,
+                IFNULL(CAST(AES_DECRYPT(nombre, @clave_aes) AS CHAR), 'Usuario eliminado') AS nombre,
+                IFNULL(CAST(AES_DECRYPT(email, @clave_aes) AS CHAR), 'Usuario eliminado') AS correo,
                 rol,
                 fecha_registro 
             FROM usuarios
@@ -780,11 +783,10 @@ function datosclases(){
     $conexion = getConexion();
     if (!$conexion) return false;
 
-    $claveAES = "ClaveReto2025ClaveReto2025Clave!!";
     // Consulta que une clases, profesores y grupos
     $sql = "SELECT 
                 c.id_clase,
-                c.nombre, CAST(AES_DECRYPT(p.nombre, '$claveAES') AS CHAR) AS profesor,
+                c.nombre, CAST(AES_DECRYPT(p.nombre, @clave_aes) AS CHAR) AS profesor,
                 c.horario,
                 GROUP_CONCAT(g.nombre SEPARATOR ', ') AS grupo
             FROM clases AS c
@@ -811,20 +813,19 @@ function datosclases(){
 function claseselecionada($clase){
      $conexion = getConexion();
     if (!$conexion) return false;
-      $claveAES = "ClaveReto2025ClaveReto2025Clave!!";
     // Consulta filtrada por ID de clase
     $sql = "SELECT 
                 c.id_clase,
                 c.nombre,
-                CAST(AES_DECRYPT(p.nombre, '$claveAES') AS CHAR) AS profesor,
+                CAST(AES_DECRYPT(p.nombre, @clave_aes) AS CHAR) AS profesor,
                 c.horario
             FROM clases AS c
             JOIN usuarios AS p ON p.id_usuario = c.usuario_profesor
             LEFT JOIN grupos AS g ON g.clase_id = c.id_clase 
-            WHERE c.id_clase = $clase
+            WHERE c.id_clase = ?
             GROUP BY c.id_clase, c.nombre, p.nombre, c.horario";
 
-    $stmt = $conexion->query($sql);
+    $stmt = ejecutar($conexion, $sql, [$clase]);
 
     return $stmt->fetchAll(PDO::FETCH_OBJ);
 
@@ -832,17 +833,16 @@ function claseselecionada($clase){
 function ususelecionada($id){
     $conexion = getConexion();
    if (!$conexion) return false;
-     $claveAES = "ClaveReto2025ClaveReto2025Clave!!";
    // Consulta filtrada por ID de clase
    $sql = "SELECT 
                u.id_usuario,
-               CAST(AES_DECRYPT(u.nombre, '$claveAES') AS CHAR) AS nombre,
-               CAST(AES_DECRYPT(u.email, '$claveAES') AS CHAR) AS email
+               CAST(AES_DECRYPT(u.nombre, @clave_aes) AS CHAR) AS nombre,
+               CAST(AES_DECRYPT(u.email, @clave_aes) AS CHAR) AS email
            FROM usuarios AS u
-           WHERE u.id_usuario = $id
+           WHERE u.id_usuario = ?
            GROUP BY u.id_usuario";
 
-   $stmt = $conexion->query($sql);
+   $stmt = ejecutar($conexion, $sql, [$id]);
 
    return $stmt->fetchAll(PDO::FETCH_OBJ);
 
@@ -864,10 +864,10 @@ function modificarclase($id, $nombre, $profesor, $horario){
     if (!$conexion) return false;
 
     // Consulta UPDATE de la clase
-    $sql = "UPDATE clases SET nombre = '$nombre', usuario_profesor = '$profesor', horario = '$horario' 
-    WHERE id_clase = '$id'";
+    $sql = "UPDATE clases SET nombre = ?, usuario_profesor = ?, horario = ? 
+    WHERE id_clase = ?";
 
-    if ($conexion->query($sql)){
+    if (ejecutar($conexion, $sql, [$nombre, $profesor, $horario, $id])){
         return true;
     }
 
@@ -885,13 +885,12 @@ function modificarclase($id, $nombre, $profesor, $horario){
 function crearclase($nombre, $profesor, $horario){
     $conexion = getConexion();
     if (!$conexion) return false;
-      $claveAES = "ClaveReto2025ClaveReto2025Clave!!";
     // Inserción de nueva clase
      $sql = "INSERT INTO clases (nombre, usuario_profesor, horario) 
             VALUES (
-    '$nombre','$profesor', '$horario')";
+    ?,?, ?)";
 
-    if ($conexion->query($sql)) {
+    if (ejecutar($conexion, $sql, [$nombre, $profesor, $horario])) {
         return true;
     }
 
@@ -909,9 +908,9 @@ function borrarclase($id){
     if (!$conexion) return false;
 
     // Eliminación directa de la clase
-     $sql = "DELETE FROM clases WHERE id_clase = '$id'";
+     $sql = "DELETE FROM clases WHERE id_clase = ?";
 
-    if ($conexion->query($sql)) {
+    if (ejecutar($conexion, $sql, [$id])) {
         return true;
     }
 
@@ -956,7 +955,7 @@ function crearTablas($basedatos) {
             nombre BLOB NOT NULL,
             email BLOB NOT NULL,
             rol ENUM('visitante', 'maestro', 'alumno', 'administrador') NOT NULL,
-            contrasena CHAR(64) NOT NULL,
+            contrasena VARCHAR(255) NOT NULL,
             fecha_registro DATETIME DEFAULT CURRENT_TIMESTAMP,
             UNIQUE (email(255))
         )",
@@ -1055,7 +1054,6 @@ function crearTablas($basedatos) {
     // =======================
     // DATOS INICIALES
     // =======================
-    $claveAES = "ClaveReto2025ClaveReto2025Clave!!";
 
     // -----------------------
     // USUARIOS
@@ -1080,16 +1078,18 @@ function crearTablas($basedatos) {
         $rol = $u[2];
         $pass = $u[3];
 
+        // Si el usuario ya existe no se toca: conserva su contraseña
+        $existe = ejecutar($conexion, "SELECT 1 FROM usuarios WHERE email = AES_ENCRYPT(?, @clave_aes)", [$email]);
+        if ($existe->fetchColumn()) continue;
+
+        $hash = password_hash($pass, PASSWORD_DEFAULT);
+
         $sql = "INSERT INTO usuarios (nombre, email, rol, contrasena)
-                VALUES (AES_ENCRYPT('$nombre', '$claveAES'),
-                        AES_ENCRYPT('$email', '$claveAES'),
-                        '$rol',
-                        SHA2('$pass', 256))
-                ON DUPLICATE KEY UPDATE
-                nombre = VALUES(nombre),
-                rol = VALUES(rol),
-                contrasena = VALUES(contrasena)";
-        $conexion->exec($sql);
+                VALUES (AES_ENCRYPT(?, @clave_aes),
+                        AES_ENCRYPT(?, @clave_aes),
+                        ?,
+                        ?)";
+        ejecutar($conexion, $sql, [$nombre, $email, $rol, $hash]);
     }
 
     // -----------------------
@@ -1109,13 +1109,13 @@ function crearTablas($basedatos) {
         $horario = $c[2];
 
         $sql = "INSERT INTO clases (nombre, usuario_profesor, horario)
-                VALUES ('$clase',
-                        (SELECT id_usuario FROM usuarios WHERE CAST(AES_DECRYPT(nombre,'$claveAES') AS CHAR)='$profesor' LIMIT 1),
-                        '$horario')
+                VALUES (?,
+                        (SELECT id_usuario FROM usuarios WHERE CAST(AES_DECRYPT(nombre,@clave_aes) AS CHAR)=? LIMIT 1),
+                        ?)
                 ON DUPLICATE KEY UPDATE
                 usuario_profesor = VALUES(usuario_profesor),
                 horario = VALUES(horario)";
-        $conexion->exec($sql);
+        ejecutar($conexion, $sql, [$clase, $profesor, $horario]);
     }
 
     // -----------------------
@@ -1132,9 +1132,9 @@ function crearTablas($basedatos) {
 
     foreach ($materiales as $m) {
         $sql = "INSERT INTO materiales (nombre, descripcion)
-                VALUES ('$m[0]', '$m[1]')
+                VALUES (?, ?)
                 ON DUPLICATE KEY UPDATE descripcion = VALUES(descripcion)";
-        $conexion->exec($sql);
+        ejecutar($conexion, $sql, [$m[0], $m[1]]);
     }
 
     // -----------------------
@@ -1151,10 +1151,10 @@ function crearTablas($basedatos) {
 
     foreach ($grupos as $g) {
         $sql = "INSERT INTO grupos (nombre, clase_id)
-                VALUES ('$g[0]',
-                        (SELECT id_clase FROM clases WHERE nombre='$g[1]' LIMIT 1))
+                VALUES (?,
+                        (SELECT id_clase FROM clases WHERE nombre=? LIMIT 1))
                 ON DUPLICATE KEY UPDATE clase_id = VALUES(clase_id)";
-        $conexion->exec($sql);
+        ejecutar($conexion, $sql, [$g[0], $g[1]]);
     }
 
     // -----------------------
@@ -1174,9 +1174,9 @@ function crearTablas($basedatos) {
         $sql = "INSERT IGNORE INTO grupo_usuarios (grupo_id, usuario_id)
                 SELECT g.id_grupo, u.id_usuario
                 FROM grupos g
-                JOIN usuarios u ON CAST(AES_DECRYPT(u.nombre,'$claveAES') AS CHAR) = '$gu[1]'
-                WHERE g.nombre = '$gu[0]'";
-        $conexion->exec($sql);
+                JOIN usuarios u ON CAST(AES_DECRYPT(u.nombre,@clave_aes) AS CHAR) = ?
+                WHERE g.nombre = ?";
+        ejecutar($conexion, $sql, [$gu[1], $gu[0]]);
     }
 
     // -----------------------
@@ -1193,11 +1193,11 @@ function crearTablas($basedatos) {
 
     foreach ($claseMateriales as $cm) {
         $sql = "INSERT IGNORE INTO clase_materiales (clase_id, material_id, cantidad)
-                SELECT c.id_clase, m.id_material, $cm[2]
+                SELECT c.id_clase, m.id_material, ?
                 FROM clases c
-                JOIN materiales m ON m.nombre='$cm[1]'
-                WHERE c.nombre='$cm[0]'";
-        $conexion->exec($sql);
+                JOIN materiales m ON m.nombre=?
+                WHERE c.nombre=?";
+        ejecutar($conexion, $sql, [$cm[2], $cm[1], $cm[0]]);
     }
 
     // -----------------------
@@ -1213,11 +1213,11 @@ function crearTablas($basedatos) {
 
     foreach ($tareas as $t) {
         $sql = "INSERT IGNORE INTO tarea (usuario_id, clase_id, tarea, nota)
-                SELECT u.id_usuario, c.id_clase, '$t[2]', $t[3]
+                SELECT u.id_usuario, c.id_clase, ?, ?
                 FROM usuarios u
-                JOIN clases c ON c.nombre='$t[1]'
-                WHERE CAST(AES_DECRYPT(u.nombre,'$claveAES') AS CHAR)='$t[0]'";
-        $conexion->exec($sql);
+                JOIN clases c ON c.nombre=?
+                WHERE CAST(AES_DECRYPT(u.nombre,@clave_aes) AS CHAR)=?";
+        ejecutar($conexion, $sql, [$t[2], $t[3], $t[1], $t[0]]);
     }
 
     // -----------------------
@@ -1237,10 +1237,10 @@ function crearTablas($basedatos) {
 
     foreach ($notificaciones as $n) {
         $sql = "INSERT IGNORE INTO notificaciones (usuario_id, mensaje, leida)
-                SELECT id_usuario, '$n[1]', $n[2]
+                SELECT id_usuario, ?, ?
                 FROM usuarios
-                WHERE CAST(AES_DECRYPT(nombre,'$claveAES') AS CHAR)='$n[0]'";
-        $conexion->exec($sql);
+                WHERE CAST(AES_DECRYPT(nombre,@clave_aes) AS CHAR)=?";
+        ejecutar($conexion, $sql, [$n[1], $n[2], $n[0]]);
     }
 
     return 1;
